@@ -1,0 +1,10 @@
+[
+  {
+    "question": "What is the main topic covered in the first section of the document?",
+    "ground_truth": "Replace with the actual expected answer derived from your corpus."
+  },
+  {
+    "question": "Replace this with a real question about your ingested PDFs.",
+    "ground_truth": "Replace with the corresponding ground-truth answer."
+  }
+]

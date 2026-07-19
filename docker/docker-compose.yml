@@ -1,0 +1,105 @@
+version: "3.9"
+
+services:
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: rag-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ragdb
+      POSTGRES_USER: raguser
+      POSTGRES_PASSWORD: ragpass
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raguser -d ragdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: rag-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    # NOTE: pull models after first start:
+    #   docker exec -it rag-ollama ollama pull llama3.2:3b
+    #   docker exec -it rag-ollama ollama pull nomic-embed-text
+    # (No GPU reservation configured -- this runs on CPU. If you later get
+    #  access to an NVIDIA GPU + nvidia-container-toolkit, you can add a
+    #  `deploy: resources: reservations: devices:` block back here.)
+
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: rag-phoenix
+    restart: unless-stopped
+    ports:
+      - "6006:6006"   # Phoenix UI
+      - "4317:4317"   # OTLP gRPC (unused here, we use HTTP)
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+    volumes:
+      - phoenix_data:/mnt/data
+
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+    container_name: rag-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+      phoenix:
+        condition: service_started
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ragdb
+      POSTGRES_USER: raguser
+      POSTGRES_PASSWORD: ragpass
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_LLM_MODEL: llama3.2:1b
+      OLLAMA_CONTEXT_MODEL: llama3.2:1b
+      OLLAMA_EMBED_MODEL: nomic-embed-text
+      ENABLE_CONTEXTUAL_CHUNKING: "false"
+      USE_FAST_RAG_MODE: "true"
+      PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
+      PHOENIX_CLIENT_ENDPOINT: http://phoenix:6006
+      RAW_DOCS_DIR: /data/raw
+    volumes:
+      - raw_docs:/data/raw
+    ports:
+      - "8000:8000"
+
+  openwebui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: rag-openwebui
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      # Point OpenWebUI's "OpenAI API" connection at our backend's
+      # OpenAI-compatible surface.
+      OPENAI_API_BASE_URL: http://backend:8000/api/v1
+      OPENAI_API_KEY: "not-needed"
+      WEBUI_AUTH: "true"
+    volumes:
+      - openwebui_data:/app/backend/data
+    ports:
+      - "3000:8080"
+
+volumes:
+  pg_data:
+  ollama_data:
+  phoenix_data:
+  raw_docs:
+  openwebui_data:
